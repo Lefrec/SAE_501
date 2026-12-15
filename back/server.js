@@ -1,3 +1,5 @@
+const ISO = require("iso-8601-regex");
+
 const express = require("express");
 const session = require("express-session");
 const cors = require("cors");
@@ -5,6 +7,7 @@ const app = express();
 
 const sqlite3 = require("sqlite3").verbose();
 const db = new sqlite3.Database("./database/trip.db");
+db.run("PRAGMA foreign_keys = ON");
 
 const bcrypt = require("bcrypt");
 const SALT = 12;
@@ -54,10 +57,10 @@ app.post("/api/auth/signin", (req, res) => {
 
   const passwordHash = bcrypt.hashSync(password, SALT);
 
-  db.get(`SELECT * FROM Users WHERE email=?`, [req.body.email], (err, data) => {
+  db.get(`SELECT * FROM Users WHERE email=?`, [req.body.email], (err, user) => {
     if (err) {
       return res.sendStatus(500);
-    } else if (data) {
+    } else if (user) {
       return res.sendStatus(403);
     } else {
       db.run(
@@ -82,13 +85,13 @@ app.post("/api/auth/login", (req, res) => {
     return res.sendStatus(400);
   }
 
-  db.get(`SELECT * FROM Users WHERE email=?`, [email], (err, data) => {
+  db.get(`SELECT * FROM Users WHERE email=?`, [email], (err, user) => {
     if (err) {
       return res.sendStatus(500);
-    } else if (!data) {
+    } else if (!user) {
       return res.sendStatus(404);
     } else {
-      const validPassword = bcrypt.compareSync(password, data.passwordHash);
+      const validPassword = bcrypt.compareSync(password, user.passwordHash);
       if (!validPassword) {
         return res.sendStatus(403);
       } else {
@@ -96,9 +99,11 @@ app.post("/api/auth/login", (req, res) => {
           if (err) {
             return res.sendStatus(500);
           } else {
-            req.session.idUser = data.idUser;
+            req.session.idUser = user.idUser;
             res.status(200).json({
-              user: { id: data.idUser, name: data.name, email: data.email },
+              idUser: user.idUser,
+              name: user.name,
+              email: user.email,
             });
           }
         });
@@ -122,15 +127,13 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
   db.get(
     `SELECT idUser, name, email FROM Users WHERE idUser = ?`,
     [req.session.idUser],
-    (err, data) => {
+    (err, user) => {
       if (err) {
         return res.sendStatus(500);
-      } else if (!data) {
+      } else if (!user) {
         return res.sendStatus(404);
       } else {
-        return res.status(200).json({
-          user: { id: data.idUser, name: data.name, email: data.email },
-        });
+        return res.status(200).json(user);
       }
     },
   );
@@ -138,22 +141,20 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 
 // CRUD OPERATIONS
 
-// User
+// Users
 app.get("/api/users/:id", requireAuth, (req, res) => {
   const { id } = req.params;
 
   db.get(
     `SELECT idUser, name, email FROM Users WHERE idUser = ?`,
     [id],
-    (err, data) => {
+    (err, user) => {
       if (err) {
         return res.sendStatus(500);
-      } else if (!data) {
+      } else if (!user) {
         return res.sendStatus(404);
       } else {
-        return res.status(200).json({
-          user: { id: data.idUser, name: data.name, email: data.email },
-        });
+        return res.status(200).json(user);
       }
     },
   );
@@ -171,33 +172,37 @@ app.patch("/api/users/:id", requireAuth, (req, res) => {
     return res.sendStatus(403);
   }
 
+  const updates = [];
+  const values = [];
+
   if (name) {
-    db.run(
-      `UPDATE Users SET name = ? WHERE idUser = ?`,
-      [name, id],
-      (err, data) => {
-        if (err) {
-          return res.sendStatus(500);
-        }
-      },
-    );
+    updates.push("name = ?");
+    values.push(name);
   }
 
   if (password) {
     const passwordHash = bcrypt.hashSync(password, SALT);
-
-    db.run(
-      `UPDATE Users SET passwordHash = ? WHERE idUser = ?`,
-      [passwordHash, id],
-      (err, data) => {
-        if (err) {
-          return res.sendStatus(500);
-        }
-      },
-    );
+    updates.push("passwordHash = ?");
+    values.push(passwordHash);
   }
 
-  return res.sendStatus(200);
+  values.push(id);
+
+  db.run(
+    `UPDATE Users SET ${updates.join(", ")} WHERE idUser = ?`,
+    values,
+    function (err) {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      if (this.changes === 0) {
+        return res.sendStatus(404);
+      }
+
+      return res.sendStatus(200);
+    },
+  );
 });
 
 app.delete("/api/users/:id", requireAuth, (req, res) => {
@@ -211,9 +216,176 @@ app.delete("/api/users/:id", requireAuth, (req, res) => {
     if (err) {
       return res.sendStatus(500);
     } else {
-      return res.status(204);
+      return res.sendStatus(204);
     }
   });
+});
+
+// Trips
+// Create both the Trip and the related entry in TripMembers
+app.post("/api/trips", requireAuth, (req, res) => {
+  const { name, dateBegin, dateEnd } = req.body || {};
+
+  if (!name) {
+    return res.sendStatus(400);
+  }
+
+  if (
+    (dateBegin && !ISO.ISO8601Regex.test(dateBegin)) ||
+    (dateEnd && !ISO.ISO8601Regex.test(dateEnd))
+  ) {
+    return res
+      .status(400)
+      .json("Invalid date format provided, expecting ISO string");
+  }
+
+  db.run(
+    `INSERT INTO Trips (name, dateBegin, dateEnd) VALUES (?, ?, ?)`,
+    [name, dateBegin, dateEnd],
+    // using regular function instead of => to get access to 'this' later
+    function (err) {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      const idTrip = this.lastID;
+
+      db.run(
+        `INSERT INTO TripMembers (idUser, idTrip, owner) VALUES (?, ?, 1)`,
+        [req.session.idUser, idTrip],
+        (err) => {
+          if (err) {
+            return res.sendStatus(500);
+          } else {
+            return res.sendStatus(201);
+          }
+        },
+      );
+    },
+  );
+});
+
+app.get("/api/trips/:id", requireAuth, (req, res) => {
+  const { id } = req.params;
+
+  db.get(`SELECT * FROM Trips WHERE idTrip = ?`, [id], (err, trip) => {
+    if (err) {
+      return res.sendStatus(500);
+    }
+    if (!trip) {
+      return res.sendStatus(404);
+    }
+
+    db.get(
+      `SELECT 1 FROM TripMembers WHERE idTrip = ? AND idUser = ?`,
+      [id, req.session.idUser],
+      (err, membership) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!membership) {
+          return res.sendStatus(403);
+        }
+
+        db.all(
+          `
+            SELECT Users.idUser, Users.name, TripMembers.owner
+            FROM TripMembers
+            JOIN Users ON Users.idUser = TripMembers.idUser
+            WHERE TripMembers.idTrip = ?
+            ORDER BY Users.name`,
+          [id],
+          (err, users) => {
+            if (err) {
+              return res.sendStatus(500);
+            }
+
+            return res.status(200).json({ ...trip, users });
+          },
+        );
+      },
+    );
+  });
+});
+
+app.patch("/api/trips/:id", requireAuth, (req, res) => {
+  const { id } = req.params;
+
+  const { name, dateBegin, dateEnd } = req.body || {};
+
+  if (!name && !dateBegin && !dateEnd) {
+    return res.sendStatus(400);
+  }
+
+  if (
+    (dateBegin && !ISO.ISO8601Regex.test(dateBegin)) ||
+    (dateEnd && !ISO.ISO8601Regex.test(dateEnd))
+  ) {
+    return res
+      .status(400)
+      .json("Invalid date format provided, expecting ISO string");
+  }
+
+  const updates = [];
+  const values = [];
+
+  if (name) {
+    updates.push("name = ?");
+    values.push(name);
+  }
+
+  if (dateBegin) {
+    updates.push("dateBegin = ?");
+    values.push(dateBegin);
+  }
+
+  if (dateEnd) {
+    updates.push("dateEnd = ?");
+    values.push(dateEnd);
+  }
+
+  values.push(id);
+
+  db.run(
+    `UPDATE Trips SET ${updates.join(", ")} WHERE idTrip = ?`,
+    values,
+    function (err) {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      if (this.changes === 0) {
+        return res.sendStatus(404);
+      }
+
+      return res.sendStatus(200);
+    },
+  );
+});
+
+app.delete("/api/trips/:id", requireAuth, (req, res) => {
+  const { id } = req.params;
+
+  db.get(
+    `SELECT 1 FROM TripMembers WHERE idTrip = ? AND idUser = ? AND owner = 1`,
+    [id, req.session.idUser],
+    (err, membership) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+      if (!membership) {
+        return res.sendStatus(403);
+      }
+
+      db.run(`DELETE FROM Trips WHERE idTrip = ?`, [id], (err, users) => {
+        if (err) {
+          return res.sendStatus(500);
+        } else {
+          return res.sendStatus(204);
+        }
+      });
+    },
+  );
 });
 
 // start server
