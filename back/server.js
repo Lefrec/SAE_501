@@ -265,6 +265,24 @@ app.post("/api/trips", requireAuth, (req, res) => {
   );
 });
 
+app.get("/api/trips", requireAuth, (req, res) => {
+  db.all(
+    `SELECT Trips.*
+    FROM Trips
+    JOIN TripMembers ON TripMembers.idTrip = Trips.idTrip
+    WHERE TripMembers.idUser = ?
+    ORDER BY Trips.idTrip`,
+    [req.session.idUser],
+    (err, trips) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      return res.status(200).json(trips);
+    },
+  );
+});
+
 app.get("/api/trips/:id", requireAuth, (req, res) => {
   const { id } = req.params;
 
