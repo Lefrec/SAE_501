@@ -28,7 +28,7 @@ app.use(
   }),
 );
 
-// require auth middleware
+// Middleware
 function requireAuth(req, res, next) {
   if (!req.session.idUser) {
     return res.sendStatus(401);
@@ -52,7 +52,7 @@ app.post("/api/auth/signin", (req, res) => {
     return res.sendStatus(400);
   }
 
-  const passwordHash = bcrypt.hashSync(req.body.password, SALT);
+  const passwordHash = bcrypt.hashSync(password, SALT);
 
   db.get(`SELECT * FROM Users WHERE email=?`, [req.body.email], (err, data) => {
     if (err) {
@@ -134,6 +134,86 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
       }
     },
   );
+});
+
+// CRUD OPERATIONS
+
+// User
+app.get("/api/users/:id", requireAuth, (req, res) => {
+  const { id } = req.params;
+
+  db.get(
+    `SELECT idUser, name, email FROM Users WHERE idUser = ?`,
+    [id],
+    (err, data) => {
+      if (err) {
+        return res.sendStatus(500);
+      } else if (!data) {
+        return res.sendStatus(404);
+      } else {
+        return res.status(200).json({
+          user: { id: data.idUser, name: data.name, email: data.email },
+        });
+      }
+    },
+  );
+});
+
+app.patch("/api/users/:id", requireAuth, (req, res) => {
+  const { id } = req.params;
+  const { name, password } = req.body || {};
+
+  if (!name && !password) {
+    return res.sendStatus(400);
+  }
+
+  if (req.session.idUser != req.params.id) {
+    return res.sendStatus(403);
+  }
+
+  if (name) {
+    db.run(
+      `UPDATE Users SET name = ? WHERE idUser = ?`,
+      [name, id],
+      (err, data) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+      },
+    );
+  }
+
+  if (password) {
+    const passwordHash = bcrypt.hashSync(password, SALT);
+
+    db.run(
+      `UPDATE Users SET passwordHash = ? WHERE idUser = ?`,
+      [passwordHash, id],
+      (err, data) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+      },
+    );
+  }
+
+  return res.sendStatus(200);
+});
+
+app.delete("/api/users/:id", requireAuth, (req, res) => {
+  const { id } = req.params;
+
+  if (req.session.idUser != req.params.id) {
+    return res.sendStatus(403);
+  }
+
+  db.run(`DELETE FROM Users WHERE idUser = ?`, [id], (err) => {
+    if (err) {
+      return res.sendStatus(500);
+    } else {
+      return res.status(204);
+    }
+  });
 });
 
 // start server
