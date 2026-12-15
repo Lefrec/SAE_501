@@ -1,131 +1,141 @@
 const express = require("express");
 const session = require("express-session");
+const cors = require("cors");
 const app = express();
 
 const sqlite3 = require("sqlite3").verbose();
 const db = new sqlite3.Database("./database/trip.db");
 
-const fs = require("fs");
-
 const bcrypt = require("bcrypt");
-const salt = 1;
+const SALT = 12;
 
+const PORT = 3000;
+
+app.use(express.json());
+app.use(cors({ origin: `http://localhsot:${PORT}`, credentials: true }));
 app.use(
   session({
-    secret: "secret",
+    name: "connect.sid",
+    secret: process.env.SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: false,
+      sameSite: "lax",
+      maxAge: 1000 * 60 * 60 * 24 * 7,
+    },
   }),
 );
 
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
-
-// logging
-
-app.use((req, res, next) => {
-  const time = new Date();
-  const logString =
-    "New " + req.method + req.url + " request at " + time + "\n";
-  fs.appendFile("logs.txt", logString, (err) => {
-    if (err) throw err;
-    console.log(logString);
-  });
+// require auth middleware
+function requireAuth(req, res, next) {
+  if (!req.session.idUser) {
+    res.sendStatus(401);
+  }
   next();
-});
-
-// test routes
-
-app.get("/test", (req, res) => {
-  res.sendFile(__dirname + "/test/index.html");
-});
-
-app.get("/self", (req, res) => {
-  res.json(req.session);
-});
+}
 
 // API routes
-
-app.get("/", (req, res) => {
-  res.json("What are you doing here ?");
+app.get("/api/status", (req, res) => {
+  res.json({
+    status: "Running",
+    timestamp: new Date().toISOString(),
+  });
 });
 
-// auth routes
+app.post("/api/auth/signin", (req, res) => {
+  const { name, email, password } = req.body || {};
 
-app.post("/api/signin", async (req, res) => {
-  const hashedPassword = bcrypt.hashSync(req.body.password, salt);
-
-  console.log("wesh");
-
-  const data = await get(`SELECT * FROM Users WHERE email=?`, [req.body.email]);
-  if (data) {
-    res.status(409);
-    res.send(`User already exist`);
-  } else {
-    const result = run(
-      `INSERT INTO Users (name, email, passwordHash) VALUES (?, ?, ?)`,
-      [req.body.name, req.body.email, hashedPassword],
-    );
-    if (result) {
-      console.log("created user");
-      res.redirect(307, `/api/login`);
-    }
+  if (!name || !email || !password) {
+    return res.sendStatus(400);
   }
-});
 
-app.post("/api/login", async (req, res) => {
-  const data = await get(`SELECT * FROM Users WHERE email=?`, [req.body.email]);
+  const passwordHash = bcrypt.hashSync(req.body.password, SALT);
 
-  if (data) {
-    const validPassword = bcrypt.compareSync(
-      req.body.password,
-      data.passwordHash,
-    );
-    if (validPassword) {
-      req.session.name = data.name;
-      req.session.email = data.email;
-      req.session.idUser = data.idUser;
-      res.redirect(`/self`);
+  db.get(`SELECT * FROM Users WHERE email=?`, [req.body.email], (err, data) => {
+    if (err) {
+      return res.sendStatus(500);
+    } else if (data) {
+      return res.sendStatus(403);
     } else {
-      res.status(403);
-      res.send(`Incorect password`);
+      db.run(
+        `INSERT INTO Users (name, email, passwordHash) VALUES (?, ?, ?)`,
+        [req.body.name, req.body.email, passwordHash],
+        (err) => {
+          if (err) {
+            return res.sendStatus(500);
+          } else {
+            return res.status(201).redirect(307, "/api/auth/login");
+          }
+        },
+      );
     }
-  } else {
-    res.status(404);
-    res.send("No user found with this name");
-  }
+  });
 });
 
-app.post("/api/logout", (req, res) => {
+app.post("/api/auth/login", (req, res) => {
+  const { email, password } = req.body || {};
+
+  if (!email || !password) {
+    return res.sendStatus(400);
+  }
+
+  db.get(`SELECT * FROM Users WHERE email=?`, [email], (err, data) => {
+    if (err) {
+      return res.sendStatus(500);
+    } else if (!data) {
+      return res.sendStatus(404);
+    } else {
+      const validPassword = bcrypt.compareSync(password, data.passwordHash);
+      if (!validPassword) {
+        return res.sendStatus(403);
+      } else {
+        req.session.regenerate((err) => {
+          if (err) {
+            return res.sendStatus(500);
+          } else {
+            req.session.idUser = data.idUser;
+            res.status(200).json({
+              user: { id: data.idUser, name: data.name, email: data.email },
+            });
+          }
+        });
+      }
+    }
+  });
+});
+
+app.post("/api/auth/logout", (req, res) => {
   req.session.destroy((err) => {
     if (err) {
-      return res.status(500).send("Failed to logout");
+      res.sendStatus(500);
     }
+
     res.clearCookie("connect.sid");
-    res.redirect("/test");
+    res.status(204).end();
   });
 });
 
-app.listen(3000, () =>
-  console.log("Serveur démarré sur http://localhost:3000"),
+app.post("/api/auth/me", requireAuth, (req, res) => {
+  db.get(
+    `SELECT idUser, name, email FROM Users WHERE idUser = ?`,
+    [req.session.idUser],
+    (err, data) => {
+      if (err) {
+        res.sendStatus(500);
+      } else if (!data) {
+        res.sendStatus(404);
+      } else {
+        res.status(200).json({
+          user: { id: data.idUser, name: data.name, email: data.email },
+        });
+      }
+    },
+  );
+});
+
+// start server
+app.listen(PORT, () =>
+  console.log(`Serveur démarré sur http://localhost:${PORT}`),
 );
-
-// utilitaires
-
-const all = (sql, params = []) =>
-  new Promise((resolve, reject) => {
-    db.all(sql, params, (error, rows) =>
-      error ? reject(error) : resolve(rows),
-    );
-  });
-
-const get = (sql, params = []) =>
-  new Promise((resolve, reject) => {
-    db.get(sql, params, (error, row) => (error ? reject(error) : resolve(row)));
-  });
-
-const run = (sql, params = []) =>
-  new Promise((resolve, reject) => {
-    db.run(sql, params, function (error) {
-      if (error) reject(error);
-      else resolve({ id: this.lastID, changes: this.changes });
-    });
-  });
