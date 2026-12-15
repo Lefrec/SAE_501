@@ -60,7 +60,7 @@ CREATE TABLE Steps (
 CREATE TABLE Transports (
     idTransport TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    type TEXT,
+    type TEXT CHECK (type IN ('CAR', 'TRAIN', 'PLANE', 'BUS', 'BOAT', 'BIKE', 'OTHER')),
     priceCents INTEGER
         CHECK (priceCents IS NULL OR priceCents >= 0),
     dateTimeBegin TEXT,
@@ -89,7 +89,7 @@ CREATE TABLE Transports (
 CREATE TABLE Activities (
     idActivity TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    type TEXT,
+    type TEXT CHECK (type IN ('RESTAURANT', 'MUSEUM', 'HISTORIC SITE', 'ZOO', 'OTHER')),
     priceCents INTEGER
         CHECK (priceCents IS NULL OR priceCents >= 0),
     dateTime TEXT,
@@ -104,7 +104,7 @@ CREATE TABLE Activities (
 CREATE TABLE Housing (
     idHousing TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    type TEXT,
+    type TEXT CHECK (type IN ('HOTEL', 'HOSTEL', 'AIRBNB', 'LOCAL', 'OTHER')),
     priceCents INTEGER
         CHECK (priceCents IS NULL OR priceCents >= 0),
     dateTimeBegin TEXT,
