@@ -1,0 +1,267 @@
+-- Travel planning database schema for SQLite3
+-- Execute this file with: Get-Content .\create_db.sql | sqlite3.exe .\trip.db
+--
+-- Foreign-key enforcement is enabled for the connection executing this script.
+-- Applications must also enable PRAGMA foreign_keys = ON on every connection.
+
+PRAGMA foreign_keys = ON;
+
+BEGIN TRANSACTION;
+
+-- USERS
+CREATE TABLE Users (
+    idUser TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    passwordHash TEXT NOT NULL
+);
+
+-- TRIPS
+CREATE TABLE Trips (
+    idTrip TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    dateBegin TEXT,
+    dateEnd TEXT,
+    CHECK (
+        dateEnd IS NULL
+        OR dateBegin IS NULL
+        OR dateEnd >= dateBegin
+    )
+);
+
+-- STEPS (DESTINATIONS)
+CREATE TABLE Steps (
+    idStep TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    dateBegin TEXT,
+    dateEnd TEXT,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    position INTEGER NOT NULL,
+    idTrip TEXT NOT NULL,
+
+    FOREIGN KEY (idTrip)
+        REFERENCES Trips(idTrip)
+        ON DELETE CASCADE,
+
+    UNIQUE (idTrip, position),
+    UNIQUE (idStep, idTrip),
+
+    CHECK (lat BETWEEN -90 AND 90),
+    CHECK (lon BETWEEN -180 AND 180),
+    CHECK (
+        dateEnd IS NULL
+        OR dateBegin IS NULL
+        OR dateEnd >= dateBegin
+    )
+);
+
+-- TRANSPORTS: connect two destinations in the same trip
+CREATE TABLE Transports (
+    idTransport TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT,
+    priceCents INTEGER
+        CHECK (priceCents IS NULL OR priceCents >= 0),
+    dateTimeBegin TEXT,
+    dateTimeEnd TEXT,
+    idTrip TEXT NOT NULL,
+    fromStepId TEXT NOT NULL,
+    toStepId TEXT NOT NULL,
+
+    FOREIGN KEY (fromStepId, idTrip)
+        REFERENCES Steps(idStep, idTrip)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (toStepId, idTrip)
+        REFERENCES Steps(idStep, idTrip)
+        ON DELETE CASCADE,
+
+    CHECK (fromStepId <> toStepId),
+    CHECK (
+        dateTimeEnd IS NULL
+        OR dateTimeBegin IS NULL
+        OR dateTimeEnd >= dateTimeBegin
+    )
+);
+
+-- ACTIVITIES
+CREATE TABLE Activities (
+    idActivity TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT,
+    priceCents INTEGER
+        CHECK (priceCents IS NULL OR priceCents >= 0),
+    dateTime TEXT,
+    idStep TEXT NOT NULL,
+
+    FOREIGN KEY (idStep)
+        REFERENCES Steps(idStep)
+        ON DELETE CASCADE
+);
+
+-- HOUSING
+CREATE TABLE Housing (
+    idHousing TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT,
+    priceCents INTEGER
+        CHECK (priceCents IS NULL OR priceCents >= 0),
+    dateTimeBegin TEXT,
+    dateTimeEnd TEXT,
+    idStep TEXT NOT NULL,
+
+    FOREIGN KEY (idStep)
+        REFERENCES Steps(idStep)
+        ON DELETE CASCADE,
+
+    CHECK (
+        dateTimeEnd IS NULL
+        OR dateTimeBegin IS NULL
+        OR dateTimeEnd >= dateTimeBegin
+    )
+);
+
+-- TASKS
+CREATE TABLE Tasks (
+    idTask TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    content TEXT,
+    completed INTEGER NOT NULL DEFAULT 0
+        CHECK (completed IN (0, 1)),
+    idTrip TEXT NOT NULL,
+
+    FOREIGN KEY (idTrip)
+        REFERENCES Trips(idTrip)
+        ON DELETE CASCADE
+);
+
+-- MESSAGES
+CREATE TABLE Messages (
+    idMessage TEXT PRIMARY KEY NOT NULL,
+    content TEXT NOT NULL,
+    idUser TEXT NOT NULL,
+    idTrip TEXT NOT NULL,
+
+    FOREIGN KEY (idUser)
+        REFERENCES Users(idUser)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (idTrip)
+        REFERENCES Trips(idTrip)
+        ON DELETE CASCADE
+);
+
+-- TRIP MEMBERS
+CREATE TABLE TripMembers (
+    idUser TEXT NOT NULL,
+    idTrip TEXT NOT NULL,
+    owner INTEGER NOT NULL DEFAULT 0
+        CHECK (owner IN (0, 1)),
+
+    PRIMARY KEY (idUser, idTrip),
+
+    FOREIGN KEY (idUser)
+        REFERENCES Users(idUser)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (idTrip)
+        REFERENCES Trips(idTrip)
+        ON DELETE CASCADE
+);
+
+-- At most one owner per trip.
+-- The application must ensure that every trip has an owner.
+CREATE UNIQUE INDEX one_owner_per_trip
+ON TripMembers(idTrip)
+WHERE owner = 1;
+
+-- TRANSPORT PARTICIPANTS
+CREATE TABLE TransportParticipants (
+    idUser TEXT NOT NULL,
+    idTransport TEXT NOT NULL,
+
+    PRIMARY KEY (idUser, idTransport),
+
+    FOREIGN KEY (idUser)
+        REFERENCES Users(idUser)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (idTransport)
+        REFERENCES Transports(idTransport)
+        ON DELETE CASCADE
+);
+
+-- ACTIVITY PARTICIPANTS
+CREATE TABLE ActivityParticipants (
+    idUser TEXT NOT NULL,
+    idActivity TEXT NOT NULL,
+
+    PRIMARY KEY (idUser, idActivity),
+
+    FOREIGN KEY (idUser)
+        REFERENCES Users(idUser)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (idActivity)
+        REFERENCES Activities(idActivity)
+        ON DELETE CASCADE
+);
+
+-- HOUSING PARTICIPANTS
+CREATE TABLE HousingParticipants (
+    idUser TEXT NOT NULL,
+    idHousing TEXT NOT NULL,
+
+    PRIMARY KEY (idUser, idHousing),
+
+    FOREIGN KEY (idUser)
+        REFERENCES Users(idUser)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (idHousing)
+        REFERENCES Housing(idHousing)
+        ON DELETE CASCADE
+);
+
+-- INDEXES
+CREATE INDEX idx_steps_trip
+ON Steps(idTrip);
+
+CREATE INDEX idx_transports_from
+ON Transports(fromStepId, idTrip);
+
+CREATE INDEX idx_transports_to
+ON Transports(toStepId, idTrip);
+
+CREATE INDEX idx_transports_trip
+ON Transports(idTrip);
+
+CREATE INDEX idx_activities_step
+ON Activities(idStep);
+
+CREATE INDEX idx_housing_step
+ON Housing(idStep);
+
+CREATE INDEX idx_tasks_trip
+ON Tasks(idTrip);
+
+CREATE INDEX idx_messages_trip
+ON Messages(idTrip);
+
+CREATE INDEX idx_messages_user
+ON Messages(idUser);
+
+CREATE INDEX idx_tripmembers_trip
+ON TripMembers(idTrip);
+
+CREATE INDEX idx_transportparticipants_transport
+ON TransportParticipants(idTransport);
+
+CREATE INDEX idx_activityparticipants_activity
+ON ActivityParticipants(idActivity);
+
+CREATE INDEX idx_housingparticipants_housing
+ON HousingParticipants(idHousing);
+
+COMMIT;
