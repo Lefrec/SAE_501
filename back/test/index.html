@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Testing routes</title>
+  </head>
+  <body>
+    <form action="/api/signin" method="post">
+      <h1>Sign in</h1>
+      <label for="name">Name</label>
+      <input type="text" name="name" />
+      <label for="email">Email</label>
+      <input type="email" name="email" />
+      <label for="password">Password</label>
+      <input type="password" name="password" />
+      <input type="submit" value="Sign in" />
+    </form>
+    <form action="/api/login" method="post">
+      <h1>Log in</h1>
+      <label for="name">Name</label>
+      <input type="text" name="name" />
+      <label for="email">Email</label>
+      <input type="email" name="email" />
+      <label for="password">Password</label>
+      <input type="password" name="password" />
+      <input type="submit" value="Log in" />
+    </form>
+    <form action="/api/logout" method="post">
+      <input type="submit" value="Log out" />
+    </form>
+  </body>
+</html>

@@ -10,7 +10,7 @@ BEGIN TRANSACTION;
 
 -- USERS
 CREATE TABLE Users (
-    idUser TEXT PRIMARY KEY NOT NULL,
+    idUser INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT NOT NULL COLLATE NOCASE UNIQUE,
     passwordHash TEXT NOT NULL
@@ -18,7 +18,7 @@ CREATE TABLE Users (
 
 -- TRIPS
 CREATE TABLE Trips (
-    idTrip TEXT PRIMARY KEY NOT NULL,
+    idTrip INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     dateBegin TEXT,
     dateEnd TEXT,
@@ -31,14 +31,14 @@ CREATE TABLE Trips (
 
 -- STEPS (DESTINATIONS)
 CREATE TABLE Steps (
-    idStep TEXT PRIMARY KEY NOT NULL,
+    idStep INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     dateBegin TEXT,
     dateEnd TEXT,
     lat REAL NOT NULL,
     lon REAL NOT NULL,
     position INTEGER NOT NULL,
-    idTrip TEXT NOT NULL,
+    idTrip INTEGER NOT NULL,
 
     FOREIGN KEY (idTrip)
         REFERENCES Trips(idTrip)
@@ -58,16 +58,16 @@ CREATE TABLE Steps (
 
 -- TRANSPORTS: connect two destinations in the same trip
 CREATE TABLE Transports (
-    idTransport TEXT PRIMARY KEY NOT NULL,
+    idTransport INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     type TEXT CHECK (type IN ('CAR', 'TRAIN', 'PLANE', 'BUS', 'BOAT', 'BIKE', 'OTHER')),
     priceCents INTEGER
         CHECK (priceCents IS NULL OR priceCents >= 0),
     dateTimeBegin TEXT,
     dateTimeEnd TEXT,
-    idTrip TEXT NOT NULL,
-    fromStepId TEXT NOT NULL,
-    toStepId TEXT NOT NULL,
+    idTrip INTEGER NOT NULL,
+    fromStepId INTEGER NOT NULL,
+    toStepId INTEGER NOT NULL,
 
     FOREIGN KEY (fromStepId, idTrip)
         REFERENCES Steps(idStep, idTrip)
@@ -87,13 +87,13 @@ CREATE TABLE Transports (
 
 -- ACTIVITIES
 CREATE TABLE Activities (
-    idActivity TEXT PRIMARY KEY NOT NULL,
+    idActivity INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     type TEXT CHECK (type IN ('RESTAURANT', 'MUSEUM', 'HISTORIC SITE', 'ZOO', 'OTHER')),
     priceCents INTEGER
         CHECK (priceCents IS NULL OR priceCents >= 0),
     dateTime TEXT,
-    idStep TEXT NOT NULL,
+    idStep INTEGER NOT NULL,
 
     FOREIGN KEY (idStep)
         REFERENCES Steps(idStep)
@@ -102,14 +102,14 @@ CREATE TABLE Activities (
 
 -- HOUSING
 CREATE TABLE Housing (
-    idHousing TEXT PRIMARY KEY NOT NULL,
+    idHousing INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     type TEXT CHECK (type IN ('HOTEL', 'HOSTEL', 'AIRBNB', 'LOCAL', 'OTHER')),
     priceCents INTEGER
         CHECK (priceCents IS NULL OR priceCents >= 0),
     dateTimeBegin TEXT,
     dateTimeEnd TEXT,
-    idStep TEXT NOT NULL,
+    idStep INTEGER NOT NULL,
 
     FOREIGN KEY (idStep)
         REFERENCES Steps(idStep)
@@ -124,12 +124,12 @@ CREATE TABLE Housing (
 
 -- TASKS
 CREATE TABLE Tasks (
-    idTask TEXT PRIMARY KEY NOT NULL,
+    idTask INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     content TEXT,
     completed INTEGER NOT NULL DEFAULT 0
         CHECK (completed IN (0, 1)),
-    idTrip TEXT NOT NULL,
+    idTrip INTEGER NOT NULL,
 
     FOREIGN KEY (idTrip)
         REFERENCES Trips(idTrip)
@@ -138,10 +138,10 @@ CREATE TABLE Tasks (
 
 -- MESSAGES
 CREATE TABLE Messages (
-    idMessage TEXT PRIMARY KEY NOT NULL,
+    idMessage INTEGER PRIMARY KEY AUTOINCREMENT,
     content TEXT NOT NULL,
-    idUser TEXT NOT NULL,
-    idTrip TEXT NOT NULL,
+    idUser INTEGER NOT NULL,
+    idTrip INTEGER NOT NULL,
 
     FOREIGN KEY (idUser)
         REFERENCES Users(idUser)
@@ -154,8 +154,8 @@ CREATE TABLE Messages (
 
 -- TRIP MEMBERS
 CREATE TABLE TripMembers (
-    idUser TEXT NOT NULL,
-    idTrip TEXT NOT NULL,
+    idUser INTEGER NOT NULL,
+    idTrip INTEGER NOT NULL,
     owner INTEGER NOT NULL DEFAULT 0
         CHECK (owner IN (0, 1)),
 
@@ -178,8 +178,8 @@ WHERE owner = 1;
 
 -- TRANSPORT PARTICIPANTS
 CREATE TABLE TransportParticipants (
-    idUser TEXT NOT NULL,
-    idTransport TEXT NOT NULL,
+    idUser INTEGER NOT NULL,
+    idTransport INTEGER NOT NULL,
 
     PRIMARY KEY (idUser, idTransport),
 
@@ -194,8 +194,8 @@ CREATE TABLE TransportParticipants (
 
 -- ACTIVITY PARTICIPANTS
 CREATE TABLE ActivityParticipants (
-    idUser TEXT NOT NULL,
-    idActivity TEXT NOT NULL,
+    idUser INTEGER NOT NULL,
+    idActivity INTEGER NOT NULL,
 
     PRIMARY KEY (idUser, idActivity),
 
@@ -210,8 +210,8 @@ CREATE TABLE ActivityParticipants (
 
 -- HOUSING PARTICIPANTS
 CREATE TABLE HousingParticipants (
-    idUser TEXT NOT NULL,
-    idHousing TEXT NOT NULL,
+    idUser INTEGER NOT NULL,
+    idHousing INTEGER NOT NULL,
 
     PRIMARY KEY (idUser, idHousing),
 
