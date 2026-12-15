@@ -31,7 +31,7 @@ app.use(
 // require auth middleware
 function requireAuth(req, res, next) {
   if (!req.session.idUser) {
-    res.sendStatus(401);
+    return res.sendStatus(401);
   }
   next();
 }
@@ -44,6 +44,7 @@ app.get("/api/status", (req, res) => {
   });
 });
 
+// AUTH
 app.post("/api/auth/signin", (req, res) => {
   const { name, email, password } = req.body || {};
 
@@ -117,17 +118,17 @@ app.post("/api/auth/logout", (req, res) => {
   });
 });
 
-app.post("/api/auth/me", requireAuth, (req, res) => {
+app.get("/api/auth/me", requireAuth, (req, res) => {
   db.get(
     `SELECT idUser, name, email FROM Users WHERE idUser = ?`,
     [req.session.idUser],
     (err, data) => {
       if (err) {
-        res.sendStatus(500);
+        return res.sendStatus(500);
       } else if (!data) {
-        res.sendStatus(404);
+        return res.sendStatus(404);
       } else {
-        res.status(200).json({
+        return res.status(200).json({
           user: { id: data.idUser, name: data.name, email: data.email },
         });
       }
