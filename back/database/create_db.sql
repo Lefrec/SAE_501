@@ -176,6 +176,25 @@ CREATE UNIQUE INDEX one_owner_per_trip
 ON TripMembers(idTrip)
 WHERE owner = 1;
 
+-- TRIP INVITATIONS
+CREATE TABLE TripInvitations (
+    idInvitation INTEGER PRIMARY KEY AUTOINCREMENT,
+    idTrip INTEGER NOT NULL,
+    createdBy INTEGER NOT NULL,
+    tokenHash TEXT NOT NULL UNIQUE,
+    createdAt TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    expiresAt TEXT NOT NULL,
+    revokedAt TEXT,
+
+    FOREIGN KEY (idTrip)
+        REFERENCES Trips(idTrip)
+        ON DELETE CASCADE,
+
+    FOREIGN KEY (createdBy)
+        REFERENCES Users(idUser)
+        ON DELETE CASCADE
+);
+
 -- TRANSPORT PARTICIPANTS
 CREATE TABLE TransportParticipants (
     idUser INTEGER NOT NULL,
@@ -254,6 +273,9 @@ ON Messages(idUser);
 
 CREATE INDEX idx_tripmembers_trip
 ON TripMembers(idTrip);
+
+CREATE INDEX idx_trip_invitations_trip
+ON TripInvitations(idTrip);
 
 CREATE INDEX idx_transportparticipants_transport
 ON TransportParticipants(idTransport);

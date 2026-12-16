@@ -9,10 +9,12 @@ const sqlite3 = require("sqlite3").verbose();
 const db = new sqlite3.Database("./database/trip.db");
 db.run("PRAGMA foreign_keys = ON");
 
+const crypto = require("node:crypto");
 const bcrypt = require("bcrypt");
 const SALT = 12;
 
 const PORT = 3000;
+const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
 app.use(express.json());
 app.use(cors({ origin: `http://localhsot:${PORT}`, credentials: true }));
@@ -61,6 +63,15 @@ function requireTripMember(req, res, next) {
       next();
     },
   );
+}
+
+// Helper
+function hashInvitationToken(token) {
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+    return null;
+  }
+
+  return crypto.createHash("sha256").update(token).digest("hex");
 }
 
 // API routes
@@ -162,8 +173,6 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
     },
   );
 });
-
-// CRUD OPERATIONS
 
 // Users
 app.get("/api/users/:id", requireAuth, (req, res) => {
@@ -416,6 +425,218 @@ app.delete("/api/trips/:id", requireAuth, (req, res) => {
     },
   );
 });
+
+// Trip invitations and leave
+app.post(
+  "/api/trips/:id/invitations",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    const token = crypto.randomBytes(32).toString("hex");
+    const tokenHash = hashInvitationToken(token);
+    const expiresAt = new Date(
+      Date.now() + INVITATION_LIFETIME_MS,
+    ).toISOString();
+
+    db.run(
+      `INSERT INTO TripInvitations (idTrip, createdBy, tokenHash, expiresAt)
+      VALUES (?, ?, ?, ?)`,
+      [req.params.id, req.session.idUser, tokenHash, expiresAt],
+      (err) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+
+        return res.status(201).json({
+          invitePath: `${token}`,
+          expiresAt,
+        });
+      },
+    );
+  },
+);
+
+app.get("/api/invitations/:token", (req, res) => {
+  const tokenHash = hashInvitationToken(req.params.token);
+  if (!tokenHash) {
+    return res.sendStatus(404);
+  }
+
+  db.get(
+    `SELECT TripInvitations.expiresAt, Trips.idTrip, Trips.name
+    FROM TripInvitations
+    JOIN Trips ON Trips.idTrip = TripInvitations.idTrip
+    WHERE TripInvitations.tokenHash = ? AND TripInvitations.revokedAt IS NULL`,
+    [tokenHash],
+    (err, invitation) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+      if (!invitation) {
+        return res.sendStatus(404);
+      }
+
+      const expiryTime = Date.parse(invitation.expiresAt);
+      if (!Number.isFinite(expiryTime) || expiryTime <= Date.now()) {
+        return res.sendStatus(410);
+      }
+
+      return res.status(200).json({
+        idTrip: invitation.idTrip,
+        tripName: invitation.name,
+        expiresAt: invitation.expiresAt,
+      });
+    },
+  );
+});
+
+app.post("/api/invitations/:token/accept", requireAuth, (req, res) => {
+  const tokenHash = hashInvitationToken(req.params.token);
+  if (!tokenHash) {
+    return res.sendStatus(404);
+  }
+
+  db.get(
+    `SELECT idTrip, expiresAt
+      FROM TripInvitations
+      WHERE tokenHash = ? AND revokedAt IS NULL`,
+    [tokenHash],
+    (err, invitation) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+      if (!invitation) {
+        return res.sendStatus(404);
+      }
+
+      const expiryTime = Date.parse(invitation.expiresAt);
+      if (!Number.isFinite(expiryTime) || expiryTime <= Date.now()) {
+        return res.sendStatus(410);
+      }
+
+      db.run(
+        `INSERT OR IGNORE INTO TripMembers (idUser, idTrip)
+          VALUES (?, ?)`,
+        [req.session.idUser, invitation.idTrip],
+        function (err) {
+          if (err) {
+            return res.sendStatus(500);
+          }
+
+          return res.status(200).json({
+            idTrip: invitation.idTrip,
+            joined: this.changes > 0,
+          });
+        },
+      );
+    },
+  );
+});
+
+app.delete(
+  "/api/trips/:id/invitations/:invitationId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.get(
+      `SELECT TripInvitations.createdBy, TripMembers.owner
+      FROM TripInvitations
+      LEFT JOIN TripMembers
+        ON TripMembers.idTrip = TripInvitations.idTrip
+        AND TripMembers.idUser = ?
+      WHERE TripInvitations.idInvitation = ?
+        AND TripInvitations.idTrip = ?`,
+      [req.session.idUser, req.params.invitationId, req.params.id],
+      (err, invitation) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!invitation) {
+          return res.sendStatus(404);
+        }
+        if (
+          invitation.createdBy !== req.session.idUser &&
+          invitation.owner !== 1
+        ) {
+          return res.sendStatus(403);
+        }
+
+        db.run(
+          `UPDATE TripInvitations
+          SET revokedAt = ?
+          WHERE idInvitation = ? AND revokedAt IS NULL`,
+          [new Date().toISOString(), req.params.invitationId],
+          (err) => {
+            if (err) {
+              return res.sendStatus(500);
+            }
+
+            return res.sendStatus(204);
+          },
+        );
+      },
+    );
+  },
+);
+
+app.delete(
+  "/api/trips/:id/members/:userId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) {
+      return res.sendStatus(400);
+    }
+
+    db.get(
+      `SELECT target.owner AS targetOwner, requester.owner AS requesterOwner
+      FROM TripMembers AS target
+      JOIN TripMembers AS requester
+        ON requester.idTrip = target.idTrip
+      WHERE target.idTrip = ?
+        AND target.idUser = ?
+        AND requester.idUser = ?`,
+      [req.params.id, targetUserId, req.session.idUser],
+      (err, membership) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!membership) {
+          return res.sendStatus(404);
+        }
+
+        const isLeavingSelf = targetUserId === req.session.idUser;
+        const isOwner = membership.requesterOwner === 1;
+        if (!isOwner && !isLeavingSelf) {
+          return res.sendStatus(403);
+        }
+
+        if (membership.targetOwner === 1) {
+          return res.status(409).json({
+            error:
+              "The trip owner cannot leave until ownership is transferred.",
+          });
+        }
+
+        db.run(
+          `DELETE FROM TripMembers WHERE idTrip = ? AND idUser = ?`,
+          [req.params.id, targetUserId],
+          function (err) {
+            if (err) {
+              return res.sendStatus(500);
+            }
+            if (this.changes === 0) {
+              return res.sendStatus(404);
+            }
+
+            return res.sendStatus(204);
+          },
+        );
+      },
+    );
+  },
+);
 
 // Steps
 app.get("/api/trips/:id/steps", requireAuth, requireTripMember, (req, res) => {
