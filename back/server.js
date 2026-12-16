@@ -39,6 +39,30 @@ function requireAuth(req, res, next) {
   next();
 }
 
+function requireTripMember(req, res, next) {
+  db.get(
+    `SELECT Trips.idTrip, TripMembers.idUser AS memberId
+    FROM Trips
+    LEFT JOIN TripMembers
+      ON TripMembers.idTrip = Trips.idTrip AND TripMembers.idUser = ?
+    WHERE Trips.idTrip = ?`,
+    [req.session.idUser, req.params.id],
+    (err, trip) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+      if (!trip) {
+        return res.sendStatus(404);
+      }
+      if (trip.memberId === null) {
+        return res.sendStatus(403);
+      }
+
+      next();
+    },
+  );
+}
+
 // API routes
 app.get("/api/status", (req, res) => {
   res.json({
@@ -283,7 +307,7 @@ app.get("/api/trips", requireAuth, (req, res) => {
   );
 });
 
-app.get("/api/trips/:id", requireAuth, (req, res) => {
+app.get("/api/trips/:id", requireAuth, requireTripMember, (req, res) => {
   const { id } = req.params;
 
   db.get(`SELECT * FROM Trips WHERE idTrip = ?`, [id], (err, trip) => {
@@ -294,39 +318,26 @@ app.get("/api/trips/:id", requireAuth, (req, res) => {
       return res.sendStatus(404);
     }
 
-    db.get(
-      `SELECT 1 FROM TripMembers WHERE idTrip = ? AND idUser = ?`,
-      [id, req.session.idUser],
-      (err, membership) => {
+    db.all(
+      `
+        SELECT Users.idUser, Users.name, TripMembers.owner
+        FROM TripMembers
+        JOIN Users ON Users.idUser = TripMembers.idUser
+        WHERE TripMembers.idTrip = ?
+        ORDER BY Users.name`,
+      [id],
+      (err, users) => {
         if (err) {
           return res.sendStatus(500);
         }
-        if (!membership) {
-          return res.sendStatus(403);
-        }
 
-        db.all(
-          `
-            SELECT Users.idUser, Users.name, TripMembers.owner
-            FROM TripMembers
-            JOIN Users ON Users.idUser = TripMembers.idUser
-            WHERE TripMembers.idTrip = ?
-            ORDER BY Users.name`,
-          [id],
-          (err, users) => {
-            if (err) {
-              return res.sendStatus(500);
-            }
-
-            return res.status(200).json({ ...trip, users });
-          },
-        );
+        return res.status(200).json({ ...trip, users });
       },
     );
   });
 });
 
-app.patch("/api/trips/:id", requireAuth, (req, res) => {
+app.patch("/api/trips/:id", requireAuth, requireTripMember, (req, res) => {
   const { id } = req.params;
 
   const { name, dateBegin, dateEnd } = req.body || {};
@@ -405,6 +416,468 @@ app.delete("/api/trips/:id", requireAuth, (req, res) => {
     },
   );
 });
+
+// Steps
+app.get("/api/trips/:id/steps", requireAuth, requireTripMember, (req, res) => {
+  db.all(
+    `SELECT * FROM Steps WHERE idTrip = ? ORDER BY position`,
+    [req.params.id],
+    (err, steps) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      return res.status(200).json(steps);
+    },
+  );
+});
+
+app.post("/api/trips/:id/steps", requireAuth, requireTripMember, (req, res) => {
+  const { name, dateBegin, dateEnd, lat, lon, position } = req.body || {};
+
+  if (
+    !name ||
+    lat === undefined ||
+    lat < -90 ||
+    lat > 90 ||
+    lon === undefined ||
+    lon < -180 ||
+    lon > 180 ||
+    position === undefined
+  ) {
+    return res.sendStatus(400);
+  }
+
+  if (
+    (dateBegin && !ISO.ISO8601Regex.test(dateBegin)) ||
+    (dateEnd && !ISO.ISO8601Regex.test(dateEnd))
+  ) {
+    return res
+      .status(400)
+      .json("Invalid date format provided, expecting ISO string");
+  }
+
+  db.run(
+    `INSERT INTO Steps (name, dateBegin, dateEnd, lat, lon, position, idTrip)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      name,
+      dateBegin || null,
+      dateEnd || null,
+      lat,
+      lon,
+      position,
+      req.params.id,
+    ],
+    (err) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      return res.sendStatus(201);
+    },
+  );
+});
+
+app.get(
+  "/api/trips/:id/steps/:stepId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.get(
+      `SELECT * FROM Steps WHERE idStep = ? AND idTrip = ?`,
+      [req.params.stepId, req.params.id],
+      (err, step) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!step) {
+          return res.sendStatus(404);
+        }
+
+        return res.status(200).json(step);
+      },
+    );
+  },
+);
+
+app.patch(
+  "/api/trips/:id/steps/:stepId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    const { name, dateBegin, dateEnd, lat, lon, position } = req.body || {};
+
+    if (
+      !name &&
+      !dateBegin &&
+      !dateEnd &&
+      lat === undefined &&
+      lon === undefined &&
+      position === undefined
+    ) {
+      return res.sendStatus(400);
+    }
+
+    if (
+      (dateBegin && !ISO.ISO8601Regex.test(dateBegin)) ||
+      (dateEnd && !ISO.ISO8601Regex.test(dateEnd)) ||
+      (lat !== undefined && (lat < -90 || lat > 90)) ||
+      (lon !== undefined && (lon < -180 || lon > 180))
+    ) {
+      return res.sendStatus(400);
+    }
+
+    const updates = [];
+    const values = [];
+
+    if (name) {
+      updates.push("name = ?");
+      values.push(name);
+    }
+
+    if (dateBegin) {
+      updates.push("dateBegin = ?");
+      values.push(dateBegin);
+    }
+
+    if (dateEnd) {
+      updates.push("dateEnd = ?");
+      values.push(dateEnd);
+    }
+
+    if (lat !== undefined) {
+      updates.push("lat = ?");
+      values.push(lat);
+    }
+
+    if (lon !== undefined) {
+      updates.push("lon = ?");
+      values.push(lon);
+    }
+
+    if (position !== undefined) {
+      updates.push("position = ?");
+      values.push(position);
+    }
+
+    values.push(req.params.stepId, req.params.id);
+
+    db.run(
+      `UPDATE Steps SET ${updates.join(", ")} WHERE idStep = ? AND idTrip = ?`,
+      values,
+      function (err) {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (this.changes === 0) {
+          return res.sendStatus(404);
+        }
+
+        return res.sendStatus(200);
+      },
+    );
+  },
+);
+
+app.delete(
+  "/api/trips/:id/steps/:stepId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.run(
+      `DELETE FROM Steps WHERE idStep = ? AND idTrip = ?`,
+      [req.params.stepId, req.params.id],
+      function (err) {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (this.changes === 0) {
+          return res.sendStatus(404);
+        }
+
+        return res.sendStatus(204);
+      },
+    );
+  },
+);
+
+// Tasks
+app.get("/api/trips/:id/tasks", requireAuth, requireTripMember, (req, res) => {
+  db.all(
+    `SELECT * FROM Tasks WHERE idTrip = ? ORDER BY idTask`,
+    [req.params.id],
+    (err, tasks) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      return res.status(200).json(tasks);
+    },
+  );
+});
+
+app.post("/api/trips/:id/tasks", requireAuth, requireTripMember, (req, res) => {
+  const { name, content, completed } = req.body || {};
+
+  if (!name) {
+    return res.sendStatus(400);
+  }
+
+  db.run(
+    `INSERT INTO Tasks (name, content, completed, idTrip) VALUES (?, ?, ?, ?)`,
+    [
+      name,
+      content === undefined ? null : content,
+      completed ? 1 : 0,
+      req.params.id,
+    ],
+    (err) => {
+      if (err) {
+        return res.sendStatus(500);
+      }
+
+      return res.sendStatus(201);
+    },
+  );
+});
+
+app.get(
+  "/api/trips/:id/tasks/:taskId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.get(
+      `SELECT * FROM Tasks WHERE idTask = ? AND idTrip = ?`,
+      [req.params.taskId, req.params.id],
+      (err, task) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!task) {
+          return res.sendStatus(404);
+        }
+
+        return res.status(200).json(task);
+      },
+    );
+  },
+);
+
+app.patch(
+  "/api/trips/:id/tasks/:taskId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    const { name, content, completed } = req.body || {};
+
+    if (!name && content === undefined && completed === undefined) {
+      return res.sendStatus(400);
+    }
+
+    const updates = [];
+    const values = [];
+
+    if (name) {
+      updates.push("name = ?");
+      values.push(name);
+    }
+
+    if (content !== undefined) {
+      updates.push("content = ?");
+      values.push(content);
+    }
+
+    if (completed !== undefined) {
+      updates.push("completed = ?");
+      values.push(completed ? 1 : 0);
+    }
+
+    values.push(req.params.taskId, req.params.id);
+
+    db.run(
+      `UPDATE Tasks SET ${updates.join(", ")} WHERE idTask = ? AND idTrip = ?`,
+      values,
+      function (err) {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (this.changes === 0) {
+          return res.sendStatus(404);
+        }
+
+        return res.sendStatus(200);
+      },
+    );
+  },
+);
+
+app.delete(
+  "/api/trips/:id/tasks/:taskId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.run(
+      `DELETE FROM Tasks WHERE idTask = ? AND idTrip = ?`,
+      [req.params.taskId, req.params.id],
+      function (err) {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (this.changes === 0) {
+          return res.sendStatus(404);
+        }
+
+        return res.sendStatus(204);
+      },
+    );
+  },
+);
+
+// Messages
+app.get(
+  "/api/trips/:id/messages",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.all(
+      `SELECT * FROM Messages WHERE idTrip = ? ORDER BY idMessage`,
+      [req.params.id],
+      (err, messages) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+
+        return res.status(200).json(messages);
+      },
+    );
+  },
+);
+
+app.post(
+  "/api/trips/:id/messages",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    const { content } = req.body || {};
+
+    if (!content) {
+      return res.sendStatus(400);
+    }
+
+    db.run(
+      `INSERT INTO Messages (content, idUser, idTrip) VALUES (?, ?, ?)`,
+      [content, req.session.idUser, req.params.id],
+      (err) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+
+        return res.sendStatus(201);
+      },
+    );
+  },
+);
+
+app.get(
+  "/api/trips/:id/messages/:messageId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.get(
+      `SELECT * FROM Messages WHERE idMessage = ? AND idTrip = ?`,
+      [req.params.messageId, req.params.id],
+      (err, message) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!message) {
+          return res.sendStatus(404);
+        }
+
+        return res.status(200).json(message);
+      },
+    );
+  },
+);
+
+app.patch(
+  "/api/trips/:id/messages/:messageId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    const { content } = req.body || {};
+
+    if (!content) {
+      return res.sendStatus(400);
+    }
+
+    db.get(
+      `SELECT idUser FROM Messages WHERE idMessage = ? AND idTrip = ?`,
+      [req.params.messageId, req.params.id],
+      (err, message) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!message) {
+          return res.sendStatus(404);
+        }
+        if (message.idUser !== req.session.idUser) {
+          return res.sendStatus(403);
+        }
+
+        db.run(
+          `UPDATE Messages SET content = ?
+          WHERE idMessage = ? AND idTrip = ? AND idUser = ?`,
+          [content, req.params.messageId, req.params.id, req.session.idUser],
+          (err) => {
+            if (err) {
+              return res.sendStatus(500);
+            }
+
+            return res.sendStatus(200);
+          },
+        );
+      },
+    );
+  },
+);
+
+app.delete(
+  "/api/trips/:id/messages/:messageId",
+  requireAuth,
+  requireTripMember,
+  (req, res) => {
+    db.get(
+      `SELECT idUser FROM Messages WHERE idMessage = ? AND idTrip = ?`,
+      [req.params.messageId, req.params.id],
+      (err, message) => {
+        if (err) {
+          return res.sendStatus(500);
+        }
+        if (!message) {
+          return res.sendStatus(404);
+        }
+        if (message.idUser !== req.session.idUser) {
+          return res.sendStatus(403);
+        }
+
+        db.run(
+          `DELETE FROM Messages
+          WHERE idMessage = ? AND idTrip = ? AND idUser = ?`,
+          [req.params.messageId, req.params.id, req.session.idUser],
+          (err) => {
+            if (err) {
+              return res.sendStatus(500);
+            }
+
+            return res.sendStatus(204);
+          },
+        );
+      },
+    );
+  },
+);
 
 // start server
 app.listen(PORT, () =>
